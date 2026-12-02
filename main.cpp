@@ -18,14 +18,19 @@
 namespace {
 constexpr float pi = 3.14159265f;
 constexpr float spacing = 5.0f;
-constexpr float boatLimit = 6.95f;
+constexpr int gridSide = 4;
+constexpr int cellCount = gridSide * gridSide;
+constexpr int launchCell = 13; // D2
+constexpr float pondEdge = 11.8f;
+constexpr float boatLimit = 10.5f;
+constexpr float tourTimeout = 160.0f;
 constexpr float captureSeconds = 1.4f;
 constexpr float driveSpeed = 3.6f;
 constexpr float turnSpeed = 1.75f;
 constexpr float captureRadius = 1.45f;
 constexpr const char* metrics[] = {"pH", "Relative turbidity (%)", "Temperature (C)"};
 constexpr float low[] = {7.20f, 18.0f, 26.80f};
-constexpr float high[] = {7.55f, 31.0f, 28.05f};
+constexpr float high[] = {7.68f, 41.0f, 28.80f};
 
 struct Point { float x, z; };
 struct Drive { float throttle = 0, steering = 0; };
@@ -35,20 +40,20 @@ struct Cell {
     std::array<double, 3> total{};
 };
 
-Point point(int cell) { return {(cell % 3 - 1) * spacing, (cell / 3 - 1) * spacing}; }
+Point point(int cell) { return {(cell % gridSide - 1.5f) * spacing, (cell / gridSide - 1.5f) * spacing}; }
 std::string label(int cell) {
-    return std::string{char('A' + cell / 3), char('1' + cell % 3)};
+    return std::string{char('A' + cell / gridSide), char('1' + cell % gridSide)};
 }
 
 struct Survey {
-    Point boat{0, 6.8f};
+    Point boat{-2.5f, 9.3f};
     float heading = 0;
     float remaining = 0;
-    int selected = 7;
+    int selected = launchCell;
     int metric = 0;
-    std::array<Cell, 9> map{};
+    std::array<Cell, cellCount> map{};
     std::vector<Sample> samples;
-    std::string status = "Pilot to C2 to collect your first sample.";
+    std::string status = "Pilot to D2 to collect your first sample.";
 
     int coverage() const {
         return static_cast<int>(std::count_if(map.begin(), map.end(),
@@ -114,8 +119,8 @@ struct Survey {
 };
 
 struct GuidedSurvey {
-    // C2 is beside the launch point. The route then sweeps across the tank.
-    static constexpr std::array<int, 9> route{7, 6, 3, 0, 1, 4, 8, 5, 2};
+    // D2 is beside the launch point. The route then sweeps across the tank.
+    static constexpr std::array<int, cellCount> route{13, 12, 8, 9, 10, 14, 15, 11, 7, 6, 5, 4, 0, 1, 2, 3};
     bool active = false;
     float hold = 0;
 
@@ -162,7 +167,7 @@ bool guidedTest() {
     GuidedSurvey pilot;
     pilot.active = true;
     constexpr float dt = 1.0f / 60.0f;
-    for (int frame = 0; frame < 60 * 90 && pilot.active; ++frame) {
+    for (int frame = 0; frame < 60 * tourTimeout && pilot.active; ++frame) {
         const Drive drive = pilot.update(test, dt);
         if (test.remaining > 0 && test.samples.empty()) break;
         test.move(drive.throttle, drive.steering, dt);
@@ -174,12 +179,12 @@ bool guidedTest() {
     if (pilot.active || !test.samples.empty()) return false;
 
     pilot.active = true;
-    for (int frame = 0; frame < 60 * 90 && pilot.active; ++frame) {
+    for (int frame = 0; frame < 60 * tourTimeout && pilot.active; ++frame) {
         const Drive drive = pilot.update(test, dt);
         test.move(drive.throttle, drive.steering, dt);
         test.tick(dt);
     }
-    if (pilot.active || test.coverage() != 9 || test.samples.size() != 9) return false;
+    if (pilot.active || test.coverage() != cellCount || test.samples.size() != cellCount) return false;
     for (std::size_t i = 0; i < pilot.route.size(); ++i) {
         if (test.samples[i].cell != pilot.route[i]) return false;
     }
@@ -202,8 +207,8 @@ struct PondFrame {
                      >> position.x >> position.z >> heading >> drive.throttle >> drive.steering
                      >> target >> remaining >> captureId >> captureStatus
                      >> readings[0] >> readings[1] >> readings[2] >> samples)) return false;
-        return protocol == "AQUAMAPPER_POND_1" && (connected == 0 || connected == 1)
-            && samples >= 0 && target >= 0 && target < 9 && remaining >= 0 && remaining <= captureSeconds + 0.01f
+        return protocol == "AQUAMAPPER_POND_2" && (connected == 0 || connected == 1)
+            && samples >= 0 && target >= 0 && target < cellCount && remaining >= 0 && remaining <= captureSeconds + 0.01f
             && std::abs(position.x) <= boatLimit + 0.01f && std::abs(position.z) <= boatLimit + 0.01f
             && std::abs(heading) <= pi + 0.01f && std::abs(drive.throttle) <= 1
             && std::abs(drive.steering) <= 1;
@@ -212,9 +217,9 @@ struct PondFrame {
 
 bool pondFrameTest() {
     PondFrame frame;
-    std::istringstream good("AQUAMAPPER_POND_1 1712345678901 test 1 0 5 0 0 0 7 0.5 id PENDING 7.34 -999 27.4 2");
-    std::istringstream bad("AQUAMAPPER_POND_1 1712345678901 test 1 0 5 0 0 0 10 0.5 id PENDING 7.34 -999 27.4 2");
-    return frame.read(good) && frame.target == 7 && frame.readings[1] == -999 && frame.samples == 2 && !frame.read(bad);
+    std::istringstream good("AQUAMAPPER_POND_2 1712345678901 test 1 -2.5 7.5 0 0 0 13 0.5 id PENDING 7.34 -999 27.4 2");
+    std::istringstream bad("AQUAMAPPER_POND_2 1712345678901 test 1 0 5 0 0 0 16 0.5 id PENDING 7.34 -999 27.4 2");
+    return frame.read(good) && frame.target == launchCell && frame.readings[1] == -999 && frame.samples == 2 && !frame.read(bad);
 }
 
 bool selfTest() {
@@ -222,7 +227,7 @@ bool selfTest() {
     test.selected = 0;
     test.begin(false);
     if (test.remaining > 0) return false;
-    test.selected = 7;
+    test.selected = launchCell;
     test.move(1, 0, 0.35f);
     test.begin(true);
     if (test.remaining > 0) return false;
@@ -240,12 +245,12 @@ bool selfTest() {
     test.tick(1);
     test.begin(false);
     test.tick(2);
-    if (test.samples.size() != 2 || test.map[7].count != 2) return false;
+    if (test.samples.size() != 2 || test.map[launchCell].count != 2) return false;
     const double expected = (test.samples[0].values[0] + test.samples[1].values[0]) / 2.0;
-    if (std::abs(test.map[7].total[0] / 2 - expected) > 0.00001) return false;
+    if (std::abs(test.map[launchCell].total[0] / 2 - expected) > 0.00001) return false;
     std::ostringstream csv;
     test.csv(csv);
-    if (csv.str().find("1,C2,7.38,28.20,27.68,SIMULATION") == std::string::npos) return false;
+    if (csv.str().find("1,D2,7.50,36.60,28.40,SIMULATION") == std::string::npos) return false;
     test.move(1, 0, 100);
     return test.boat.z == -boatLimit && guidedTest() && pondFrameTest();
 }
@@ -256,11 +261,16 @@ GuidedSurvey pilot;
 enum class View { Overview, Chase, Map, Aquarium, Components, Count };
 View view = View::Overview;
 struct Camera { float x, y, z, targetX, targetY, targetZ; };
-Camera camera{12, 17, 19, 0, -0.9f, 0};
+Camera camera{16, 22, 25, 0, -1.0f, 0};
 struct Wake { Point center; float angle, age, strength; };
 std::array<Wake, 64> wake{};
 std::size_t nextWake = 0;
-float wakeClock = 0, roll = 0, pitch = 0, probe = 0, rudder = 0;
+float wakeClock = 0, roll = 0, pitch = 0, rudder = 0;
+std::array<float, 3> probes{};
+constexpr float sensorColors[3][3] = {{0.28f, 0.93f, 0.72f}, {1, 0.67f, 0.29f}, {0.50f, 0.74f, 1}};
+std::array<bool, cellCount> remoteVisited{};
+bool showcase = false;
+float showcaseIntro = 0;
 std::array<float, 2> wheelAngle{};
 std::string pondPath;
 PondFrame remote;
@@ -294,12 +304,14 @@ Drive followDashboard(float dt) {
         if (remoteAlive) {
             const bool restart = remote.instance != next.instance;
             if (restart) {
+                remoteVisited.fill(false);
                 survey.boat = next.position;
                 survey.heading = next.heading;
             }
             if (!restart && next.captureStatus == "SAVED" &&
                 (remote.captureId != next.captureId || remote.captureStatus != next.captureStatus)) {
                 savedCell = next.target;
+                remoteVisited[next.target] = true;
                 savedPulse = 1.2f;
             }
             remote = next;
@@ -328,15 +340,15 @@ Drive followDashboard(float dt) {
 }
 
 void updateCamera(float dt) {
-    Camera target{12, 17, 19, 0, -0.9f, 0};
+    Camera target{16, 22, 25, 0, -1.0f, 0};
     const Point p = survey.boat;
     if (view == View::Chase) {
         const float x = std::sin(survey.heading), z = -std::cos(survey.heading);
         target = {p.x - 4.8f * x, 3.2f, p.z - 4.8f * z, p.x + x, 0.1f, p.z + z};
     } else if (view == View::Map) {
-        target = {0, 26, 0.4f, 0, 0, 0};
+        target = {0, 34, 0.4f, 0, 0, 0};
     } else if (view == View::Aquarium) {
-        target = {3.7f, -0.8f, 13.4f, 0.5f, -1.55f, 0};
+        target = {4.5f, -0.7f, 17.8f, 0.5f, -1.55f, 0};
     } else if (view == View::Components) {
         const float forwardX = std::sin(survey.heading), forwardZ = -std::cos(survey.heading);
         target = {p.x + 2.8f * forwardX - 2.7f * forwardZ, 1.95f,
@@ -355,7 +367,10 @@ void updateEffects(Drive drive, Point before, float dt) {
     const float speed = std::hypot(survey.boat.x - before.x, survey.boat.z - before.z);
     roll = blend(roll, -drive.steering * 8.0f, 6, dt);
     pitch = blend(pitch, drive.throttle * 4.0f, 6, dt);
-    probe = blend(probe, survey.remaining > 0 ? 1.0f : 0.0f, 9, dt);
+    for (int sensor = 0; sensor < 3; ++sensor) {
+        const bool lowering = survey.remaining > 0 && captureSeconds - survey.remaining > sensor * 0.12f;
+        probes[sensor] = blend(probes[sensor], lowering ? 1.0f : 0.0f, 12, dt);
+    }
     rudder = blend(rudder, -drive.steering * 34, 9, dt);
     for (std::size_t i = 0; i < wheelAngle.size(); ++i) {
         const float input = std::clamp(drive.throttle + (i == 0 ? 1 : -1) * drive.steering * 0.55f, -1.0f, 1.0f);
@@ -401,12 +416,12 @@ void water() {
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);
     constexpr int steps = 56;
-    float step = 16.4f / steps;
+    float step = (2 * pondEdge) / steps;
     for (int row = 0; row < steps; ++row) {
-        float z = -8.2f + row * step;
+        float z = -pondEdge + row * step;
         glBegin(GL_QUAD_STRIP);
         for (int col = 0; col <= steps; ++col) {
-            float x = -8.2f + col * step;
+            float x = -pondEdge + col * step;
             for (float edge : {z, z + step}) {
                 float shimmer = wave(x, edge);
                 const float glint = std::pow(std::max(0.0f,
@@ -450,7 +465,7 @@ void drawWake() {
                               - std::sin(streak.angle) * behind;
                 const float z = streak.center.z + std::sin(streak.angle) * across
                               + std::cos(streak.angle) * behind;
-                const bool onWater = std::max(std::abs(x), std::abs(z)) < 8.15f;
+                const bool onWater = std::max(std::abs(x), std::abs(z)) < pondEdge - 0.05f;
                 glColor4f(0.53f, 0.89f, 0.94f, onWater ? fade * streak.strength * 0.72f : 0);
                 glVertex3f(x, wave(x, z) + 0.019f, z);
             }
@@ -464,34 +479,35 @@ void drawWake() {
 
 void tank() {
     box(0, -3.65f, 0, 50, 0.3f, 50, 0.13f, 0.19f, 0.22f);
+    constexpr float rim = pondEdge + 0.15f;
     // Short service dock, with railings and a station console.
-    box(-10.15f, 0.15f, 4.0f, 3.25f, 0.44f, 5.2f, 0.25f, 0.33f, 0.35f);
+    box(-13.75f, 0.15f, 4.0f, 3.25f, 0.44f, 5.2f, 0.25f, 0.33f, 0.35f);
     for (int i = 0; i < 13; ++i) {
-        box(-10.15f, 0.39f, 1.6f + i * 0.40f, 3.17f, 0.07f, 0.35f,
+        box(-13.75f, 0.39f, 1.6f + i * 0.40f, 3.17f, 0.07f, 0.35f,
             0.43f, 0.45f, 0.42f);
     }
     for (float z : {1.5f, 3.9f, 6.5f}) {
-        box(-11.61f, 0.82f, z, 0.095f, 0.91f, 0.095f, 0.53f, 0.62f, 0.65f);
+        box(-15.21f, 0.82f, z, 0.095f, 0.91f, 0.095f, 0.53f, 0.62f, 0.65f);
     }
-    box(-11.61f, 1.23f, 4, 0.09f, 0.09f, 5.1f, 0.53f, 0.62f, 0.65f);
-    box(-10.5f, 0.95f, 6.05f, 0.51f, 1.1f, 0.58f, 0.20f, 0.26f, 0.28f);
-    box(-10.5f, 1.47f, 6.38f, 0.41f, 0.29f, 0.09f, 0.10f, 0.72f, 0.66f);
-    for (float x : {-8.35f, 8.35f}) {
-        for (float z : {-8.35f, 8.35f}) {
+    box(-15.21f, 1.23f, 4, 0.09f, 0.09f, 5.1f, 0.53f, 0.62f, 0.65f);
+    box(-14.1f, 0.95f, 6.05f, 0.51f, 1.1f, 0.58f, 0.20f, 0.26f, 0.28f);
+    box(-14.1f, 1.47f, 6.38f, 0.41f, 0.29f, 0.09f, 0.10f, 0.72f, 0.66f);
+    for (float x : {-rim, rim}) {
+        for (float z : {-rim, rim}) {
             box(x, 0.56f, z, 0.44f, 0.63f, 0.44f, 0.34f, 0.42f, 0.43f);
             box(x, 0.88f, z, 0.26f, 0.14f, 0.26f, 0.99f, 0.65f, 0.22f);
         }
     }
     // Sight lines through the glass panels stay open below the retaining rim.
-    for (float x : {-8.35f, 8.35f}) {
-        for (float z : {-8.35f, 8.35f}) {
+    for (float x : {-rim, rim}) {
+        for (float z : {-rim, rim}) {
             box(x, -1.71f, z, 0.18f, 3.1f, 0.18f, 0.34f, 0.48f, 0.46f);
         }
     }
-    for (float edge : {-8.35f, 8.35f}) {
-        box(edge, 0.06f, 0, 0.35f, 0.5f, 17, 0.46f, 0.55f, 0.54f);
-        box(0, 0.06f, edge, 17, 0.5f, 0.35f, 0.46f, 0.55f, 0.54f);
-        for (float offset : {-6.5f, -3.25f, 0.0f, 3.25f, 6.5f}) {
+    for (float edge : {-rim, rim}) {
+        box(edge, 0.06f, 0, 0.35f, 0.5f, 2 * rim + 0.3f, 0.46f, 0.55f, 0.54f);
+        box(0, 0.06f, edge, 2 * rim + 0.3f, 0.5f, 0.35f, 0.46f, 0.55f, 0.54f);
+        for (float offset : {-10.0f, -6.5f, -3.25f, 0.0f, 3.25f, 6.5f, 10.0f}) {
             box(edge, 0.326f, offset, 0.32f, 0.035f, 0.48f, 0.88f, 0.61f, 0.17f);
             box(offset, 0.326f, edge, 0.48f, 0.035f, 0.32f, 0.88f, 0.61f, 0.17f);
         }
@@ -500,7 +516,7 @@ void tank() {
 
 float pondBed(float x, float z) {
     return -3.12f + 0.14f * std::cos(x * 0.68f) * std::sin(z * 0.49f)
-         + 0.34f * std::pow(std::max(std::abs(x), std::abs(z)) / 8.2f, 4);
+         + 0.34f * std::pow(std::max(std::abs(x), std::abs(z)) / pondEdge, 4);
 }
 
 void ellipsoid(float x, float y, float z, float sx, float sy, float sz, int detail = 10) {
@@ -539,8 +555,8 @@ void lakebed() {
         glBegin(GL_QUAD_STRIP);
         for (int column = 0; column <= steps; ++column) {
             for (int side = 0; side < 2; ++side) {
-                const float x = -8.24f + 16.48f * column / steps;
-                const float z = -8.24f + 16.48f * (row + side) / steps;
+                const float x = -pondEdge + (2 * pondEdge) * column / steps;
+                const float z = -pondEdge + (2 * pondEdge) * (row + side) / steps;
                 const float waveA = std::sin(x * 2.7f + z * 2.2f + std::sin(z + phase));
                 const float waveB = std::sin(x * 2.1f - z * 3.1f + std::cos(x - phase * 0.8f));
                 const float light = std::pow(std::max(0.0f, waveA * waveB), 8);
@@ -553,16 +569,16 @@ void lakebed() {
         glEnd();
     }
     glEnable(GL_LIGHTING);
-    for (int i = 0; i < 68; ++i) {
-        const float x = ((i * 91 + 17) % 149) * 0.101f - 7.47f;
-        const float z = ((i * 71 + 24) % 137) * 0.109f - 7.39f;
+    for (int i = 0; i < 110; ++i) {
+        const float x = ((i * 91 + 17) % 149) * 0.152f - 11.2f;
+        const float z = ((i * 71 + 24) % 137) * 0.164f - 11.2f;
         const float radius = 0.12f + (i % 7) * 0.055f;
         color(0.30f + (i % 5) * 0.055f, 0.43f, 0.38f);
         ellipsoid(x, pondBed(x, z) + 0.035f, z, radius * 1.25f, 0.09f + radius * 0.49f, radius);
     }
-    for (int i = 0; i < 19; ++i) {
-        const float x = ((i * 37 + 17) % 137) * 0.106f - 7.3f;
-        const float z = ((i * 53 + 24) % 149) * 0.097f - 7.1f;
+    for (int i = 0; i < 30; ++i) {
+        const float x = ((i * 37 + 17) % 137) * 0.162f - 11.1f;
+        const float z = ((i * 53 + 24) % 149) * 0.151f - 11.1f;
         plants(x, z, i);
     }
 }
@@ -602,15 +618,15 @@ void fish(float x, float y, float z, float heading, float size, float time, bool
 }
 
 void schools() {
-    for (int school = 0; school < 2; ++school) {
-        const float direction = school == 0 ? 1.0f : -1.0f;
+    for (int school = 0; school < 3; ++school) {
+        const float direction = school == 1 ? -1.0f : 1.0f;
         for (int member = 0; member < 7; ++member) {
             const float t = phase * direction * 0.44f + member * 0.20f;
             const float xRadius = 2.3f + (member % 3) * 0.41f;
             const float zRadius = 3.0f + (member % 3) * 0.29f;
-            const float x = (school == 0 ? -2.6f : 3.0f) + xRadius * std::cos(t);
-            const float z = (school == 0 ? 0.9f : -1.6f) + zRadius * std::sin(t);
-            const float y = -0.97f - school * 0.70f - (member % 3) * 0.20f
+            const float x = (school == 0 ? -4.6f : school == 1 ? 4.1f : 2.4f) + xRadius * std::cos(t);
+            const float z = (school == 0 ? 3.8f : school == 1 ? 0.2f : -6.0f) + zRadius * std::sin(t);
+            const float y = -0.97f - school * 0.46f - (member % 3) * 0.20f
                           + 0.22f * std::sin(t * 2 + member);
             const float heading = std::atan2(direction * xRadius * std::sin(t),
                                              direction * zRadius * std::cos(t));
@@ -625,7 +641,7 @@ void glass() {
     glDisable(GL_LIGHTING);
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);
-    constexpr float edge = 8.22f;
+    constexpr float edge = pondEdge + 0.02f;
     glColor4f(0.23f, 0.70f, 0.75f, 0.12f);
     glBegin(GL_QUADS);
     if (std::abs(camera.x) > edge) {
@@ -660,14 +676,14 @@ void markers() {
     glDisable(GL_LIGHTING);
     color(0.26f, 0.57f, 0.65f);
     glBegin(GL_LINES);
-    for (float divider : {-spacing / 2, spacing / 2}) {
-        glVertex3f(divider, 0.065f, -7.5f);
-        glVertex3f(divider, 0.065f, 7.5f);
-        glVertex3f(-7.5f, 0.065f, divider);
-        glVertex3f(7.5f, 0.065f, divider);
+    for (float divider : {-spacing, 0.0f, spacing}) {
+        glVertex3f(divider, 0.065f, -10.0f);
+        glVertex3f(divider, 0.065f, 10.0f);
+        glVertex3f(-10.0f, 0.065f, divider);
+        glVertex3f(10.0f, 0.065f, divider);
     }
     glEnd();
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < cellCount; ++i) {
         Point p = point(i);
         const float bob = 0.10f + wave(p.x, p.z);
         mapColor(i);
@@ -710,11 +726,12 @@ void hull(float offset) {
                                  {-0.18f, 1.02f}, {0.18f, 1.02f}, {0.29f, -0.58f}};
     glPushMatrix();
     glTranslatef(offset, 0, 0);
-    color(0.96f, 0.49f, 0.13f);
+    color(0.52f, 0.79f, 0.76f);
     glBegin(GL_POLYGON);
     glNormal3f(0, 1, 0);
     for (const auto& p : outline) glVertex3f(p[0], 0.25f, p[1]);
     glEnd();
+    color(0.11f, 0.52f, 0.53f);
     glBegin(GL_QUADS);
     for (int i = 0; i < 6; ++i) {
         const auto& a = outline[i];
@@ -738,7 +755,16 @@ void boat() {
     hull(-0.47f);
     hull(0.47f);
     box(0, 0.30f, 0, 1.38f, 0.11f, 1.39f, 0.12f, 0.18f, 0.22f);
-    box(0, 0.48f, 0.05f, 0.71f, 0.27f, 0.66f, 0.77f, 0.83f, 0.83f);
+    box(0, 0.46f, 0.05f, 0.71f, 0.28f, 0.66f, 0.85f, 0.91f, 0.89f);
+    box(0, 0.61f, 0.04f, 0.77f, 0.065f, 0.72f, 0.11f, 0.31f, 0.34f);
+    box(0, 0.56f, -0.30f, 0.59f, 0.16f, 0.04f, 0.064f, 0.21f, 0.27f);
+    for (float side : {-1.0f, 1.0f}) {
+        for (float z : {-0.55f, 0.02f, 0.68f}) {
+            box(side * 0.58f, 0.42f, z, 0.05f, 0.24f, 0.05f, 0.64f, 0.75f, 0.72f);
+        }
+        box(side * 0.58f, 0.52f, 0.06f, 0.038f, 0.045f, 1.28f, 0.68f, 0.82f, 0.78f);
+        box(side * 0.47f, 0.265f, -0.29f, 0.37f, 0.035f, 1.01f, 0.94f, 0.57f, 0.18f);
+    }
     box(0, 0.53f, -0.287f, 0.58f, 0.11f, 0.03f, 0.07f, 0.36f, 0.48f);
     box(0.23f, 0.76f, 0.18f, 0.045f, 0.35f, 0.045f, 0.23f, 0.29f, 0.32f);
     box(0.23f, 0.94f, 0.18f, 0.16f, 0.055f, 0.11f, 0.29f, 0.85f, 0.78f);
@@ -771,18 +797,73 @@ void boat() {
     box(0.37f, 0.48f, 0.22f, 0.11f, 0.034f, 0.13f, 0.06f, 0.10f, 0.13f);
     box(-0.15f, 0.64f, 0.07f, 0.20f, 0.054f, 0.19f, 0.82f, 0.85f, 0.78f);
     box(0, 0.37f, -0.65f, 0.44f, 0.13f, 0.29f, 0.17f, 0.30f, 0.32f);
-    constexpr float tips[3][3] = {{0.28f, 0.93f, 0.72f}, {1, 0.62f, 0.24f}, {0.52f, 0.74f, 1}};
     for (int sensor = 0; sensor < 3; ++sensor) {
-        const float x = (sensor - 1) * 0.15f;
-        const float extension = probe * (0.55f + sensor * 0.032f);
+        const float x = (sensor - 1) * 0.19f;
+        const float extension = probes[sensor] * (0.62f + sensor * 0.052f);
+        const float tipY = 0.20f - extension;
         box(x, 0.29f - extension * 0.5f, -0.70f, 0.046f, 0.17f + extension,
             0.046f, 0.69f, 0.76f, 0.78f);
-        box(x, 0.20f - extension, -0.70f, 0.084f, 0.10f, 0.095f,
-            tips[sensor][0], tips[sensor][1], tips[sensor][2]);
+        const auto& tint = sensorColors[sensor];
+        if (sensor == 0) {
+            color(tint[0], tint[1], tint[2]);
+            ellipsoid(x, tipY, -0.70f, 0.053f, 0.094f, 0.053f);
+        } else if (sensor == 1) {
+            // Twin jaws leave an optical path between the emitter and receiver.
+            for (float jaw : {-0.045f, 0.045f}) {
+                box(x + jaw, tipY, -0.70f, 0.034f, 0.15f, 0.10f, tint[0], tint[1], tint[2]);
+            }
+        } else {
+            color(0.72f, 0.79f, 0.84f);
+            ellipsoid(x, tipY, -0.70f, 0.039f, 0.11f, 0.039f);
+            box(x, tipY + 0.07f, -0.70f, 0.089f, 0.035f, 0.085f, tint[0], tint[1], tint[2]);
+        }
     }
     const float lamp = 0.57f + 0.29f * std::sin(phase * (survey.remaining > 0 ? 11 : 3));
     box(0.23f, 0.985f, 0.18f, 0.09f, 0.05f, 0.09f, 0.23f, lamp, 0.46f);
     glPopMatrix();
+}
+
+void sensorEffects() {
+    if (survey.remaining <= 0) return;
+    const float t = captureSeconds - survey.remaining;
+    glDisable(GL_LIGHTING);
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    glPushMatrix();
+    glTranslatef(survey.boat.x, 0.18f + wave(survey.boat.x, survey.boat.z), survey.boat.z);
+    glRotatef(-survey.heading * 180 / pi, 0, 1, 0);
+    for (int sensor = 0; sensor < 3; ++sensor) {
+        if (probes[sensor] < 0.66f) continue;
+        const Point tip{(sensor - 1) * 0.19f, -0.70f};
+        const float y = 0.20f - probes[sensor] * (0.62f + sensor * 0.052f);
+        const auto& tint = sensorColors[sensor];
+        if (sensor == 0) {
+            const float pulse = std::fmod(t * 2.2f, 1.0f);
+            glColor4f(tint[0], tint[1], tint[2], 0.86f * (1 - pulse));
+            ring(tip, 0.06f + pulse * 0.24f, y);
+            ring(tip, 0.04f + pulse * 0.16f, y - 0.06f);
+        } else if (sensor == 1) {
+            glLineWidth(2);
+            glColor4f(tint[0], tint[1], tint[2], 0.55f + 0.32f * std::sin(t * 32));
+            glBegin(GL_LINES);
+            glVertex3f(tip.x - 0.045f, y, tip.z);
+            glVertex3f(tip.x + 0.045f, y, tip.z);
+            glVertex3f(tip.x, y, tip.z);
+            glVertex3f(tip.x + 0.21f, y - 0.12f, tip.z - 0.22f);
+            glEnd();
+            glLineWidth(1);
+        } else {
+            glColor4f(tint[0], tint[1], tint[2], 0.85f);
+            for (int ringIndex = 0; ringIndex < 4; ++ringIndex) {
+                const float travel = std::fmod(t * 1.6f + ringIndex * 0.25f, 1.0f);
+                ring(tip, 0.048f + 0.022f * std::sin(travel * pi), y + travel * 0.27f);
+            }
+        }
+    }
+    glPopMatrix();
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_LIGHTING);
 }
 
 void rect(float x, float y, float w, float h) {
@@ -812,81 +893,94 @@ const char* viewName() {
     return "";
 }
 
-void mapPanel(float edge) {
-    const float x = edge - 250;
-    color(0.063f, 0.113f, 0.149f);
-    rect(x, 90, 230, 333);
-    color(0.28f, 0.82f, 0.77f);
-    rect(x, 90, 230, 2);
-    drawText(x + 16, 121, "Water quality map", GLUT_BITMAP_HELVETICA_18);
-    color(0.75f, 0.85f, 0.87f);
-    drawText(x + 16, 145, metrics[survey.metric]);
-    for (int i = 0; i < 9; ++i) {
-        const float tileX = x + 16 + (i % 3) * 67.0f;
-        const float tileY = 159 + (i / 3) * 46.0f;
-        if (i == survey.selected) {
-            color(1, 0.83f, 0.36f);
-            rect(tileX - 2, tileY - 2, 65, 44);
+constexpr float phoneTop = 85, phoneWidth = 236;
+constexpr float phoneGridTop = 349, gridTile = 49, gridRow = 24;
+
+void roundedRect(float x, float y, float w, float h, float radius) {
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(x + w / 2, y + h / 2);
+    for (int corner = 0; corner <= 4; ++corner) {
+        const int c = corner % 4;
+        const float cx = x + (c == 0 || c == 3 ? w - radius : radius);
+        const float cy = y + (c <= 1 ? h - radius : radius);
+        for (int segment = 0; segment <= 8; ++segment) {
+            const float angle = (c + segment / 8.0f) * pi / 2;
+            glVertex2f(cx + std::cos(angle) * radius, cy + std::sin(angle) * radius);
         }
-        mapColor(i);
-        rect(tileX, tileY, 61, 40);
-        const Cell& cell = survey.map[i];
-        if (cell.count) color(0.025f, 0.065f, 0.09f);
-        else color(0.89f, 0.94f, 0.95f);
-        drawText(tileX + 6, tileY + 15, label(i), GLUT_BITMAP_HELVETICA_12);
-        drawText(tileX + 6, tileY + 31,
-                 cell.count ? number(cell.total[survey.metric] / cell.count) : "--",
-                 GLUT_BITMAP_HELVETICA_12);
     }
-    glBegin(GL_QUADS);
-    color(0.12f, 0.75f, 0.79f);
-    glVertex2f(x + 16, 310); glVertex2f(x + 16, 316);
-    color(0.98f, 0.51f, 0.13f);
-    glVertex2f(x + 214, 316); glVertex2f(x + 214, 310);
     glEnd();
-    color(0.75f, 0.85f, 0.87f);
-    drawText(x + 16, 333, number(low[survey.metric]), GLUT_BITMAP_HELVETICA_12);
-    drawText(x + 178, 333, number(high[survey.metric]), GLUT_BITMAP_HELVETICA_12);
-    drawText(x + 16, 367, "Target " + label(survey.selected) + "   " +
-             number(survey.distance(), 1) + " m");
-    drawText(x + 16, 395, std::to_string(survey.coverage()) + " / 9 points surveyed");
 }
 
-void componentPanel(float edge) {
-    const float x = edge - 250;
-    color(0.061f, 0.113f, 0.149f);
-    rect(x, 90, 230, 374);
-    color(0.30f, 0.88f, 0.81f);
-    rect(x, 90, 230, 2);
-    drawText(x + 16, 122, "Boat systems", GLUT_BITMAP_HELVETICA_18);
-    color(0.78f, 0.88f, 0.90f);
-    drawText(x + 16, 149, survey.remaining > 0 ? "Probes in water" : "Probes retracted");
+void phonePanel(float edge) {
+    const float x = edge - 249;
+    color(0.105f, 0.14f, 0.17f);
+    roundedRect(x - 3, phoneTop - 2, phoneWidth + 6, 472, 23);
+    color(0.024f, 0.049f, 0.069f);
+    roundedRect(x, phoneTop, phoneWidth, 468, 21);
+    color(0.09f, 0.15f, 0.18f);
+    roundedRect(x + 8, phoneTop + 8, 220, 452, 16);
+    color(0.03f, 0.053f, 0.071f);
+    roundedRect(x + 83, 94, 70, 10, 5);
+    roundedRect(x + 78, 541, 80, 4, 2);
+
     const bool linked = !pondPath.empty();
-    const std::array<float, 3> values = linked
-        ? (remoteAlive && remote.connected ? remote.readings : std::array<float, 3>{-999, -999, -999})
-        : (survey.samples.empty() ? std::array<float, 3>{-999, -999, -999} : survey.samples.back().values);
-    const char* sensorNames[] = {"pH  /  electrode", "Turbidity  /  optical", "Temperature  /  DS18B20"};
+    const bool online = !linked || (remoteAlive && remote.connected);
+    color(0.42f, 0.92f, 0.85f);
+    drawText(x + 20, 126, "AquaMapper", GLUT_BITMAP_HELVETICA_18);
+    color(0.77f, 0.86f, 0.90f);
+    drawText(x + 20, 144, linked ? (online ? "Dashboard telemetry  /  Live" : "Dashboard  /  Offline")
+                                : "Boat monitor  /  Local simulator", GLUT_BITMAP_HELVETICA_12);
+
+    const std::array<float, 3> missing{-999, -999, -999};
+    const auto values = linked ? (online ? remote.readings : missing)
+        : (survey.samples.empty() ? missing : survey.samples.back().values);
+    const char* sensorNames[] = {"pH electrode", "Optical turbidity", "Water temperature"};
+    const char* sensorUnits[] = {" pH", "% rel.", " C"};
     for (int sensor = 0; sensor < 3; ++sensor) {
-        const float y = 169 + sensor * 50.0f;
-        if (sensor == 0) color(0.28f, 0.93f, 0.72f);
-        else if (sensor == 1) color(1, 0.62f, 0.24f);
-        else color(0.52f, 0.74f, 1);
-        rect(x + 16, y + 3, 4, 33);
-        drawText(x + 28, y + 14, sensorNames[sensor], GLUT_BITMAP_HELVETICA_12);
-        const char* unit = sensor == 0 ? "" : sensor == 1 ? " % rel." : " C";
-        drawText(x + 28, y + 35, values[sensor] > -900 ? number(values[sensor]) + unit : "--",
-                 GLUT_BITMAP_HELVETICA_18);
+        const float y = 158 + sensor * 49.0f;
+        color(0.057f, 0.104f, 0.129f);
+        roundedRect(x + 17, y, 202, 42, 6);
+        const auto& tint = sensorColors[sensor];
+        color(tint[0], tint[1], tint[2]);
+        roundedRect(x + 21, y + 8, 3, 26, 1.5f);
+        drawText(x + 31, y + 16, sensorNames[sensor], GLUT_BITMAP_HELVETICA_12);
+        const bool measuring = survey.remaining > 0 && probes[sensor] > 0.66f;
+        drawText(x + 31, y + 34, measuring ? "Measuring..." :
+             values[sensor] > -900 ? number(values[sensor]) + sensorUnits[sensor] : "--");
+        if (measuring) {
+            const float flash = 0.5f + 0.5f * std::sin(phase * (9 + sensor * 4));
+            rect(x + 194, y + 12, 4, 12 + flash * 11);
+            rect(x + 202, y + 15, 4, 10 + (1 - flash) * 10);
+        }
     }
-    color(0.78f, 0.88f, 0.90f);
+    color(0.72f, 0.85f, 0.88f);
+    drawText(x + 20, 324, "Target " + label(survey.selected) + "  /  " +
+             number(survey.distance(), 1) + " m", GLUT_BITMAP_HELVETICA_12);
+    color(0.52f, 0.72f, 0.77f);
+    drawText(x + 20, 341, linked ? "Recent captures" : metrics[survey.metric], GLUT_BITMAP_HELVETICA_12);
+    for (int i = 0; i < cellCount; ++i) {
+        const float tileX = x + 20 + (i % gridSide) * gridTile;
+        const float tileY = phoneGridTop + (i / gridSide) * gridRow;
+        if (i == survey.selected) {
+            color(0.97f, 0.70f, 0.34f);
+            roundedRect(tileX - 1, tileY - 1, 45, 21, 5);
+        }
+        if (linked && remoteVisited[i]) color(0.25f, 0.69f, 0.55f);
+        else mapColor(i);
+        roundedRect(tileX, tileY, 43, 19, 4);
+        if (survey.map[i].count || (linked && remoteVisited[i])) color(0.02f, 0.08f, 0.10f);
+        else color(0.9f, 0.96f, 0.97f);
+        drawText(tileX + 13, tileY + 14, label(i), GLUT_BITMAP_HELVETICA_12);
+    }
+    const auto captures = linked ? remote.samples : static_cast<long long>(survey.samples.size());
+    color(0.77f, 0.87f, 0.89f);
+    drawText(x + 20, 471, "Captures logged: " + std::to_string(captures), GLUT_BITMAP_HELVETICA_12);
     const float leftPower = std::clamp(motorInput.throttle + motorInput.steering * 0.55f, -1.0f, 1.0f);
     const float rightPower = std::clamp(motorInput.throttle - motorInput.steering * 0.55f, -1.0f, 1.0f);
-    drawText(x + 16, 343, "Motors L " + number(leftPower * 100, 0) + "%  R " +
-             number(rightPower * 100, 0) + "%");
-    drawText(x + 16, 366, "Servo rudder " + number(-rudder, 0) + " deg");
-    drawText(x + 16, 389, "GPS " + number(survey.boat.x, 1) + ", " + number(survey.boat.z, 1) + " m");
-    drawText(x + 16, 412, "ESP32 | driver | battery | SD", GLUT_BITMAP_HELVETICA_12);
-    drawText(x + 16, 440, linked ? "Captures logged this run: " + std::to_string(remote.samples)
-        : "Captures logged this run: " + std::to_string(survey.samples.size()), GLUT_BITMAP_HELVETICA_12);
+    drawText(x + 20, 492, "Motor L " + number(leftPower * 100, 0) + "%  /  R " +
+             number(rightPower * 100, 0) + "%", GLUT_BITMAP_HELVETICA_12);
+    drawText(x + 20, 511, "Rudder " + number(-rudder, 0) + " deg    GPS " +
+             number(survey.boat.x, 1) + ", " + number(survey.boat.z, 1), GLUT_BITMAP_HELVETICA_12);
 }
 
 void results(float uiWidth, float uiHeight) {
@@ -901,26 +995,26 @@ void results(float uiWidth, float uiHeight) {
     rect(x, y, 688, 2);
     drawText(x + 24, y + 36, "Survey results", GLUT_BITMAP_HELVETICA_18);
     color(0.76f, 0.86f, 0.89f);
-    drawText(x + 24, y + 61, std::to_string(survey.coverage()) + " of 9 points   |   " +
+    drawText(x + 24, y + 61, std::to_string(survey.coverage()) + " of 16 points   |   " +
              std::to_string(survey.samples.size()) + " simulated readings");
     drawText(x + 24, y + 94, "Point");
     drawText(x + 106, y + 94, "Samples");
     drawText(x + 209, y + 94, "Mean pH");
     drawText(x + 315, y + 94, "Mean relative turbidity");
     drawText(x + 549, y + 94, "Mean temp.");
-    for (int i = 0; i < 9; ++i) {
-        const float row = y + 105 + i * 30;
+    for (int i = 0; i < cellCount; ++i) {
+        const float row = y + 105 + i * 17.2f;
         const Cell& cell = survey.map[i];
         if (i % 2 == 0) {
             color(0.09f, 0.16f, 0.20f);
-            rect(x + 16, row, 656, 30);
+            rect(x + 16, row, 656, 17.2f);
         }
         color(0.84f, 0.93f, 0.94f);
-        drawText(x + 24, row + 20, label(i));
-        drawText(x + 106, row + 20, std::to_string(cell.count));
-        drawText(x + 209, row + 20, cell.count ? number(cell.total[0] / cell.count) : "--");
-        drawText(x + 315, row + 20, cell.count ? number(cell.total[1] / cell.count) + "%" : "--");
-        drawText(x + 549, row + 20, cell.count ? number(cell.total[2] / cell.count) + " C" : "--");
+        drawText(x + 24, row + 13, label(i));
+        drawText(x + 106, row + 13, std::to_string(cell.count));
+        drawText(x + 209, row + 13, cell.count ? number(cell.total[0] / cell.count) : "--");
+        drawText(x + 315, row + 13, cell.count ? number(cell.total[1] / cell.count) + "%" : "--");
+        drawText(x + 549, row + 13, cell.count ? number(cell.total[2] / cell.count) + " C" : "--");
     }
     color(0.41f, 0.88f, 0.83f);
     drawText(x + 24, y + 404, "Tab  Back to tank      E  Export CSV");
@@ -947,17 +1041,16 @@ void hud() {
     drawText(uiWidth - 232, 31, viewName());
     drawText(uiWidth - 232, 53, !pondPath.empty() ? (remoteAlive && remote.connected
         ? "Dashboard linked" : "Dashboard offline") : pilot.active ? "Guided pilot active" : "Manual pilot");
-    if (view == View::Components || !pondPath.empty()) componentPanel(uiWidth);
-    else mapPanel(uiWidth);
+    phonePanel(uiWidth);
     color(0.90f, 0.96f, 0.97f);
     drawText(24, uiHeight - 57, survey.status, GLUT_BITMAP_HELVETICA_18);
     if (controls) {
         color(0.76f, 0.86f, 0.88f);
         drawText(24, uiHeight - 34, !pondPath.empty()
             ? "Select a point, pilot, and capture from AquaMapping's Boat Monitor."
-            : "WASD / arrows  Pilot     1-9  Target     Space  Sample     G  Guided survey     X  Cancel");
+            : "WASD / arrows  Pilot     Click map  Target     Space  Sample     G  Guided survey     X  Cancel");
         drawText(24, uiHeight - 13, !pondPath.empty() ? "C  Camera     V  Aquarium     B  Components     H  Help     Esc  Quit"
-            : "C  Camera     V  Aquarium     B  Components     M  Map     Tab  Results     E  Export");
+            : "F  Showcase     V  Aquarium     B  Components     C  Camera     M  Map     Tab  Results     E  Export");
     }
     if (survey.remaining > 0) {
         color(0.42f, 0.92f, 0.87f);
@@ -1003,6 +1096,7 @@ void display() {
     lakebed();
     schools();
     boat();
+    sensorEffects();
     water();
     glass();
     drawWake();
@@ -1016,8 +1110,8 @@ void display() {
     }
     if (smoke && ++smokeFrames == 20) std::exit(EXIT_SUCCESS);
     if (demoTest && !pilot.active) {
-        const bool complete = showingResults && survey.coverage() == 9 && survey.samples.size() == 9;
-        std::cout << (complete ? "Rendered a complete nine-point survey and results.\n"
+        const bool complete = showingResults && survey.coverage() == cellCount && survey.samples.size() == cellCount;
+        std::cout << (complete ? "Rendered a complete 16-point survey and results.\n"
                               : "The graphical survey did not complete.\n");
         std::exit(complete ? EXIT_SUCCESS : EXIT_FAILURE);
     }
@@ -1031,9 +1125,27 @@ void resize(int w, int h) {
 float throttle() { return (keys['w'] || up) - (keys['s'] || down); }
 float steering() { return (keys['d'] || right) - (keys['a'] || left); }
 
+void selectTarget(int cell) {
+    if (!pondPath.empty() || pilot.active || showcaseIntro > 0 || showingResults || survey.remaining > 0) return;
+    survey.selected = cell;
+    survey.status = "Target " + label(cell) + " selected.";
+}
+
+void mouse(int button, int state, int x, int y) {
+    if (button != GLUT_LEFT_BUTTON || state != GLUT_DOWN) return;
+    const float scale = uiScale();
+    const float localX = (x - width) / scale + 229;
+    const float localY = y / scale - phoneGridTop;
+    if (localX < 0 || localX >= gridTile * gridSide || localY < 0 || localY >= gridRow * gridSide) return;
+    const int column = static_cast<int>(localX / gridTile);
+    const int row = static_cast<int>(localY / gridRow);
+    if (localX - column * gridTile < 43 && localY - row * gridRow < 19) selectTarget(row * gridSide + column);
+}
+
 void keyDown(unsigned char key, int, int) {
     if (key >= 'A' && key <= 'Z') key += 'a' - 'A';
     if (key == 27) std::exit(EXIT_SUCCESS);
+    if (key == 'c' || key == 'v' || key == 'b') showcase = false;
     if (key == 'c') view = static_cast<View>((static_cast<int>(view) + 1) % static_cast<int>(View::Count));
     if (key == 'v') view = View::Aquarium;
     if (key == 'b') view = View::Components;
@@ -1043,10 +1155,7 @@ void keyDown(unsigned char key, int, int) {
         pilot.stop(survey);
     }
     keys[key] = true;
-    if (!pilot.active && !showingResults && key >= '1' && key <= '9' && survey.remaining <= 0) {
-        survey.selected = key - '1';
-        survey.status = "Target " + label(survey.selected) + " selected.";
-    }
+    if (key >= '1' && key <= '9') selectTarget(key - '1');
     switch (key) {
         case 9: showingResults = !showingResults; break;
         case ' ':
@@ -1054,12 +1163,22 @@ void keyDown(unsigned char key, int, int) {
                 survey.begin(throttle() != 0 || steering() != 0);
             }
             break;
+        case 'f':
+            if (!pilot.active && survey.remaining <= 0 && survey.coverage() < cellCount && showcaseIntro <= 0) {
+                showcaseIntro = 4.0f;
+                showcase = true;
+                showingResults = false;
+                view = View::Aquarium;
+            }
+            break;
         case 'g':
+            showcaseIntro = 0;
+            showcase = false;
             if (pilot.active) {
                 pilot.stop(survey);
-            } else if (survey.coverage() == 9) {
+            } else if (survey.coverage() == cellCount) {
                 showingResults = true;
-                survey.status = "All nine points surveyed. Press E to export.";
+                survey.status = "All 16 points surveyed. Press E to export.";
             } else if (survey.remaining > 0) {
                 survey.status = "Finish or cancel the capture before starting the guided survey.";
             } else {
@@ -1068,6 +1187,11 @@ void keyDown(unsigned char key, int, int) {
             }
             break;
         case 'x':
+            if (showcaseIntro > 0) {
+                showcaseIntro = 0;
+                survey.status = "Showcase stopped.";
+            }
+            showcase = false;
             if (pilot.active) pilot.stop(survey);
             else survey.cancel();
             break;
@@ -1121,6 +1245,18 @@ void step(float dt) {
         updateCamera(dt);
         return;
     }
+    if (showcaseIntro > 0) {
+        showcaseIntro = std::max(0.0f, showcaseIntro - dt);
+        if (showcaseIntro <= 0) {
+            view = View::Overview;
+            pilot.active = true;
+        } else {
+            survey.status = "Showcase opens with the underwater ecosystem.";
+            updateEffects({}, before, dt);
+            updateCamera(dt);
+            return;
+        }
+    }
     const bool wasGuided = pilot.active;
     const std::size_t previousCount = survey.samples.size();
     Drive drive = pilot.update(survey, dt);
@@ -1132,9 +1268,12 @@ void step(float dt) {
     if (survey.samples.size() != previousCount) {
         savedCell = survey.samples.back().cell;
         savedPulse = 1.2f;
-        if (demoTest) view = static_cast<View>(survey.samples.size() % static_cast<int>(View::Count));
+        if (demoTest || showcase) {
+            constexpr View shots[] = {View::Overview, View::Components, View::Chase, View::Map, View::Aquarium};
+            view = shots[survey.samples.size() % 5];
+        }
     }
-    if (wasGuided && !pilot.active && survey.coverage() == 9) showingResults = true;
+    if (wasGuided && !pilot.active && survey.coverage() == cellCount) showingResults = true;
 }
 
 void timer(int) {
@@ -1143,7 +1282,7 @@ void timer(int) {
     lastFrame = now;
     if (demoTest) {
         for (int i = 0; i < 8; ++i) step(1.0f / 30.0f);
-        if (phase > 90.0f) std::exit(EXIT_FAILURE);
+        if (phase > tourTimeout) std::exit(EXIT_FAILURE);
     } else {
         step(dt);
     }
@@ -1198,6 +1337,7 @@ int main(int argc, char** argv) {
     glutDisplayFunc(display);
     glutReshapeFunc(resize);
     glutKeyboardFunc(keyDown);
+    glutMouseFunc(mouse);
     glutKeyboardUpFunc(keyUp);
     glutSpecialFunc(arrowDown);
     glutSpecialUpFunc(arrowUp);

@@ -1,8 +1,8 @@
 # AquaMapper 3D
 
-A C++17 and FreeGLUT lab demonstration of the [AquaMapper robotic boat](https://github.com/AzizulHakim00/AquaMapping). The clear-water pond is built as an aquarium with a service dock, a planted bed, glass viewing panels, animated sunlight patterns, and two schools of swimming fish. Use the aquarium camera to see the fish through the front glass.
+A C++17 and FreeGLUT lab demonstration of the [AquaMapper robotic boat](https://github.com/AzizulHakim00/AquaMapping). The clear-water pond is built as an aquarium with a service dock, a planted bed, glass viewing panels, animated sunlight patterns, and three schools of swimming fish. Use the aquarium camera to see the fish through the front glass.
 
-The boat has two independently animated paddle wheels, motor housings and axles, a servo rudder, a GPS antenna, battery, controller and SD compartments, and a sampling rack. The three probes are color-coded for pH, optical turbidity, and temperature. During capture they lower into the water, the progress strip fills, and the sampled marker flashes. The component view shows the probe readings, motor commands, rudder angle, local GPS coordinates, and capture count. It models the survey and actuator behavior in software using simulated measurements.
+The enlarged 23.6 m × 23.6 m pond has 16 sampling points from A1 to D4. The redesigned twin-hull boat has two independently animated paddle wheels, motor housings and axles, a servo rudder, a GPS antenna, battery, controller and SD compartments, and a sampling rack. During capture the three probes lower in sequence. A green pulse marks the pH electrode, an amber beam marks the optical turbidity probe, and blue bands move up the temperature probe. These effects illustrate which simulated measurement is active. The phone-shaped monitor shows probe activity, motor commands, rudder angle, local GPS coordinates, the sampling grid, and capture count. In dashboard mode the phone mirrors live data. Use the real website for controls in that mode. It models the survey and actuator behavior in software using simulated measurements.
 
 ## Build and run
 
@@ -29,9 +29,11 @@ cmake --build build
 | --- | --- |
 | W / S or ↑ / ↓ | Move forward or reverse while held |
 | A / D or ← / → | Turn left or right while held |
-| 1–9 | Select A1–C3 in row order |
+| Click a phone tile | Select any of the 16 points locally |
+| 1–9 | Quick-select the first nine points in row order |
 | Space | Start sampling inside the selected ring |
 | G | Start or pause the guided survey |
+| F | Start the live showcase with an aquarium intro and automatic camera changes |
 | X | Cancel a manual capture or pause the guided survey |
 | M | Cycle pH, relative turbidity percentage, and temperature in °C |
 | C | Cycle overview, boat-follow, overhead, aquarium and component cameras |
@@ -44,19 +46,19 @@ cmake --build build
 
 ### Run the complete demonstration
 
-1. Press **G**. The guided pilot visits every unsampled point, stops, lowers the probe, and collects a reading before moving on.
+1. Press **F** for the showcase or **G** to skip the intro. The guided pilot visits every unsampled point, stops, lowers the probe, and collects a reading before moving on.
 2. Use **V** to see the fish, **B** to inspect the boat, and **M** to change the map metric. Press **X** or start steering to pause the tour. Press **G** again to resume. Completed points are kept.
-3. After the ninth point, the results table opens automatically. It lists the sample count and the three means for each point. Press **E** to export the raw sample log, or **Tab** to return to the tank.
+3. After the sixteenth point, the results table opens automatically. It lists the sample count and the three means for each point. Press **E** to export the raw sample log, or **Tab** to return to the tank.
 
 ### Pilot manually
 
-**C2** is selected at launch. Hold **W** for about half a second, release it inside the ring, then press **Space**. Use **1–9** to select another point. The ring turns green when the boat is within sampling range. Repeated captures contribute to the point's average. Gray map tiles are unsampled. Cyan through orange shows lower through higher values on a fixed scale for each metric.
+**D2** is selected at launch. Hold **W** for about half a second, release it inside the ring, then press **Space**. Click a tile on the phone to select another point. The ring turns green when the boat is within sampling range. Repeated captures contribute to the point's average. Gray map tiles are unsampled. Cyan through orange shows lower through higher values on a fixed scale for each metric.
 
 Samples live in memory until exit. **E** writes the full current sample log to the working directory and replaces any previous export of the same name. Each row is labeled `SIMULATION`. Turbidity is a relative percentage.
 
 ## Pilot from the AquaMapping website
 
-Use both repositories on one computer. The authenticated AquaMapping website runs the simulator and publishes a small read-only frame to a path on that computer. The desktop app renders that frame. A browser can operate the boat through the existing dashboard login and LAN settings, while the 3D window stays on the host PC.
+Update both repositories to the 16-point version and run both on one computer. The authenticated AquaMapping website runs the simulator and publishes a small read-only frame to a path on that computer. The desktop app renders that frame. A browser can operate the boat through the existing dashboard login and LAN settings, while the 3D window stays on the host PC.
 
 1. In PowerShell, open the updated [AquaMapping repository](https://github.com/AzizulHakim00/AquaMapping) and start its Spring Boot app with the pond feed enabled.
 
@@ -73,7 +75,7 @@ Use both repositories on one computer. The authenticated AquaMapping website run
 
    On Linux, set `AQUAMAPPER_POND_FRAME=/tmp/aquamapper-pond.frame` for Spring Boot, then run `./build/aquamapper --dashboard /tmp/aquamapper-pond.frame`.
 
-3. Sign in as the operator at `http://localhost:8080`. Pick **C2** or another point and click **Pilot to selected point**. You can also hold the website's direction buttons. Arrival stops the boat automatically.
+3. Sign in as the operator at `http://localhost:8080`. Pick **D2** or another point and click **Pilot to selected point**. You can also hold the website's direction buttons. Arrival stops the boat automatically.
 4. Once the boat arrives, click **Capture sample**. Watch the probes in the 3D app. Use the web dashboard's **Maps** and **Sample Log** to review or export the same measurements.
 
 The desktop app stops animating actuators if the feed disappears. The web motion lease stops the simulated boat when the operator tab stops renewing it. The pond frame is available only in simulation mode. Its parent directory must exist and be writable by the server.
@@ -86,7 +88,7 @@ ctest --test-dir build --output-on-failure
 ./build/aquamapper --demo-test
 ```
 
-The survey test covers movement limits, proximity and stop requirements, capture timing, cancellation, averaging, CSV output, and a guided run with a pause and resume. The graphical smoke test opens a window, renders 20 frames, and checks for OpenGL errors. The graphical demo test runs an accelerated guided tour, cycles the cameras, and checks that all nine samples and the results screen are reached. Both graphical tests can run under `xvfb-run -a` on Linux.
+The survey test covers movement limits, proximity and stop requirements, capture timing, cancellation, averaging, CSV output, and a guided run with a pause and resume. The graphical smoke test opens a window, renders 20 frames, and checks for OpenGL errors. The graphical demo test runs an accelerated guided tour, cycles the cameras, and checks that all 16 samples and the results screen are reached. Both graphical tests can run under `xvfb-run -a` on Linux.
 
 To run the survey test with only a C++ compiler:
 
