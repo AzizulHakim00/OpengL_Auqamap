@@ -105,11 +105,11 @@ struct Survey {
         status = "Sample saved at " + label(selected) + ".";
     }
 
-    void csv(std::ostream& output) const {
+    void csv(std::ostream& output, std::size_t first = 0) const {
         output.imbue(std::locale::classic());
-        output << "sample,cell,ph,relative_turbidity_percent,temperature_c,source\n";
+        if (first == 0) output << "sample,cell,ph,relative_turbidity_percent,temperature_c,source\n";
         output << std::fixed << std::setprecision(2);
-        for (std::size_t i = 0; i < samples.size(); ++i) {
+        for (std::size_t i = first; i < samples.size(); ++i) {
             const Sample& item = samples[i];
             output << i + 1 << ',' << label(item.cell);
             for (float value : item.values) output << ',' << value;
@@ -122,21 +122,41 @@ struct GuidedSurvey {
     // D2 is beside the launch point. The route then sweeps across the tank.
     static constexpr std::array<int, cellCount> route{13, 12, 8, 9, 10, 14, 15, 11, 7, 6, 5, 4, 0, 1, 2, 3};
     bool active = false;
-    float hold = 0;
+    float hold = 0, review = 0;
+    bool continuous = false;
+    std::size_t cursor = 0, completedPasses = 0;
+
+    void sampleTaken() {
+        if (!active || !continuous) return;
+        ++cursor;
+        if (cursor == route.size()) {
+            cursor = 0;
+            ++completedPasses;
+            review = 6.0f;
+        }
+    }
 
     void stop(Survey& survey) {
         active = false;
         survey.cancel();
-        survey.status = "Guided survey paused. Press G to resume.";
+        review = 0;
+        survey.status = continuous ? "Continuous survey paused. Press F to resume."
+                                   : "Guided survey paused. Press G to resume.";
     }
 
     Drive update(Survey& survey, float dt) {
         if (!active || survey.remaining > 0) return {};
+        if (review > 0) {
+            review = std::max(0.0f, review - dt);
+            survey.status = "Pass " + std::to_string(completedPasses) +
+                            " complete. The next pass starts automatically.";
+            return {};
+        }
         if (hold > 0) {
             hold = std::max(0.0f, hold - dt);
             return {};
         }
-        const auto next = std::find_if(route.begin(), route.end(),
+        const auto next = continuous ? route.begin() + cursor : std::find_if(route.begin(), route.end(),
             [&](int cell) { return survey.map[cell].count == 0; });
         if (next == route.end()) {
             active = false;
@@ -151,7 +171,8 @@ struct GuidedSurvey {
             return {};
         }
 
-        survey.status = "Guided survey: heading to " + label(*next) + ".";
+        survey.status = continuous ? "Pass " + std::to_string(completedPasses + 1) + ": heading to " + label(*next) + "."
+                                   : "Guided survey: heading to " + label(*next) + ".";
         const Point target = point(*next);
         const float heading = std::atan2(target.x - survey.boat.x, survey.boat.z - target.z);
         const float angle = std::remainder(heading - survey.heading, 2 * pi);
@@ -189,6 +210,26 @@ bool guidedTest() {
         if (test.samples[i].cell != pilot.route[i]) return false;
     }
     return true;
+}
+
+bool continuousTest() {
+    Survey test;
+    GuidedSurvey pilot;
+    pilot.active = pilot.continuous = true;
+    constexpr float dt = 0.025f;
+    for (int frame = 0; frame < 16000 && test.samples.size() < 2 * cellCount; ++frame) {
+        const auto before = test.samples.size();
+        const Drive drive = pilot.update(test, dt);
+        test.move(drive.throttle, drive.steering, dt);
+        test.tick(dt);
+        if (test.samples.size() != before) pilot.sampleTaken();
+    }
+    if (pilot.completedPasses != 2 || !pilot.active || test.samples.size() != 2 * cellCount || pilot.review <= 0)
+        return false;
+    for (int i = 0; i < 2 * cellCount; ++i) {
+        if (test.samples[i].cell != pilot.route[i % cellCount]) return false;
+    }
+    return std::all_of(test.map.begin(), test.map.end(), [](const Cell& cell) { return cell.count == 2; });
 }
 
 struct PondFrame {
@@ -252,7 +293,7 @@ bool selfTest() {
     test.csv(csv);
     if (csv.str().find("1,D2,7.50,36.60,28.40,SIMULATION") == std::string::npos) return false;
     test.move(1, 0, 100);
-    return test.boat.z == -boatLimit && guidedTest() && pondFrameTest();
+    return test.boat.z == -boatLimit && guidedTest() && pondFrameTest() && continuousTest();
 }
 
 #ifndef AQUAMAPPER_HEADLESS
@@ -271,6 +312,9 @@ constexpr float sensorColors[3][3] = {{0.28f, 0.93f, 0.72f}, {1, 0.67f, 0.29f}, 
 std::array<bool, cellCount> remoteVisited{};
 bool showcase = false;
 float showcaseIntro = 0;
+std::string continuousPath;
+std::size_t loggedSamples = 0;
+bool logFailed = false;
 std::array<float, 2> wheelAngle{};
 std::string pondPath;
 PondFrame remote;
@@ -974,7 +1018,9 @@ void phonePanel(float edge) {
     }
     const auto captures = linked ? remote.samples : static_cast<long long>(survey.samples.size());
     color(0.77f, 0.87f, 0.89f);
-    drawText(x + 20, 471, "Captures logged: " + std::to_string(captures), GLUT_BITMAP_HELVETICA_12);
+    const std::string pass = !linked && pilot.continuous
+        ? "  |  Pass " + std::to_string(pilot.completedPasses + (pilot.review > 0 ? 0 : 1)) : "";
+    drawText(x + 20, 471, "Captures: " + std::to_string(captures) + pass, GLUT_BITMAP_HELVETICA_12);
     const float leftPower = std::clamp(motorInput.throttle + motorInput.steering * 0.55f, -1.0f, 1.0f);
     const float rightPower = std::clamp(motorInput.throttle - motorInput.steering * 0.55f, -1.0f, 1.0f);
     drawText(x + 20, 492, "Motor L " + number(leftPower * 100, 0) + "%  /  R " +
@@ -993,7 +1039,8 @@ void results(float uiWidth, float uiHeight) {
     rect(x, y, 688, 425);
     color(0.29f, 0.86f, 0.81f);
     rect(x, y, 688, 2);
-    drawText(x + 24, y + 36, "Survey results", GLUT_BITMAP_HELVETICA_18);
+    drawText(x + 24, y + 36, pilot.review > 0 ? "Pass " + std::to_string(pilot.completedPasses) + " complete"
+                                            : "Survey results", GLUT_BITMAP_HELVETICA_18);
     color(0.76f, 0.86f, 0.89f);
     drawText(x + 24, y + 61, std::to_string(survey.coverage()) + " of 16 points   |   " +
              std::to_string(survey.samples.size()) + " simulated readings");
@@ -1017,7 +1064,8 @@ void results(float uiWidth, float uiHeight) {
         drawText(x + 549, row + 13, cell.count ? number(cell.total[2] / cell.count) + " C" : "--");
     }
     color(0.41f, 0.88f, 0.83f);
-    drawText(x + 24, y + 404, "Tab  Back to tank      E  Export CSV");
+    drawText(x + 24, y + 404, pilot.review > 0 ? "Next pass in " + number(std::ceil(pilot.review), 0) + " s"
+                                              : "Tab  Back to pond      E  Export CSV");
     drawText(x + 355, y + 404, exportStatus, GLUT_BITMAP_HELVETICA_12);
 }
 
@@ -1043,20 +1091,21 @@ void hud() {
         ? "Dashboard linked" : "Dashboard offline") : pilot.active ? "Guided pilot active" : "Manual pilot");
     phonePanel(uiWidth);
     color(0.90f, 0.96f, 0.97f);
-    drawText(24, uiHeight - 57, survey.status, GLUT_BITMAP_HELVETICA_18);
+    drawText(24, uiHeight - 57, logFailed ? "Auto-log unavailable. Press E to save readings."
+                                           : survey.status, GLUT_BITMAP_HELVETICA_18);
     if (controls) {
         color(0.76f, 0.86f, 0.88f);
         drawText(24, uiHeight - 34, !pondPath.empty()
             ? "Select a point, pilot, and capture from AquaMapping's Boat Monitor."
             : "WASD / arrows  Pilot     Click map  Target     Space  Sample     G  Guided survey     X  Cancel");
         drawText(24, uiHeight - 13, !pondPath.empty() ? "C  Camera     V  Aquarium     B  Components     H  Help     Esc  Quit"
-            : "F  Showcase     V  Aquarium     B  Components     C  Camera     M  Map     Tab  Results     E  Export");
+            : "F  Continuous showcase     V  Aquarium     B  Components     C  Camera     M  Map     Tab  Results     E  Export");
     }
     if (survey.remaining > 0) {
         color(0.42f, 0.92f, 0.87f);
         rect(0, uiHeight - 88, uiWidth * (1 - survey.remaining / captureSeconds), 3);
     }
-    if (showingResults) results(uiWidth, uiHeight);
+    if (showingResults || pilot.review > 0) results(uiWidth, uiHeight);
 }
 
 void backdrop() {
@@ -1142,6 +1191,23 @@ void mouse(int button, int state, int x, int y) {
     if (localX - column * gridTile < 43 && localY - row * gridRow < 19) selectTarget(row * gridSide + column);
 }
 
+void logContinuousSamples() {
+    if (continuousPath.empty()) {
+        using namespace std::chrono;
+        continuousPath = "AquaMapper_continuous_" + std::to_string(duration_cast<milliseconds>(
+            system_clock::now().time_since_epoch()).count()) + ".csv";
+    }
+    if (logFailed || loggedSamples == survey.samples.size()) return;
+    std::ofstream output(continuousPath, loggedSamples == 0 ? std::ios::trunc : std::ios::app);
+    survey.csv(output, loggedSamples);
+    output.close();
+    if (output) loggedSamples = survey.samples.size();
+    else {
+        logFailed = true;
+        exportStatus = "Auto-log unavailable. Press E to save manually.";
+    }
+}
+
 void keyDown(unsigned char key, int, int) {
     if (key >= 'A' && key <= 'Z') key += 'a' - 'A';
     if (key == 27) std::exit(EXIT_SUCCESS);
@@ -1153,6 +1219,7 @@ void keyDown(unsigned char key, int, int) {
     if (!pondPath.empty()) return;
     if ((key == 'w' || key == 'a' || key == 's' || key == 'd') && pilot.active) {
         pilot.stop(survey);
+        showcase = false;
     }
     keys[key] = true;
     if (key >= '1' && key <= '9') selectTarget(key - '1');
@@ -1164,11 +1231,15 @@ void keyDown(unsigned char key, int, int) {
             }
             break;
         case 'f':
-            if (!pilot.active && survey.remaining <= 0 && survey.coverage() < cellCount && showcaseIntro <= 0) {
-                showcaseIntro = 4.0f;
-                showcase = true;
+            if (!pilot.active && survey.remaining <= 0 && showcaseIntro <= 0) {
                 showingResults = false;
-                view = View::Aquarium;
+                showcase = true;
+                if (pilot.continuous) pilot.active = true;
+                else {
+                    pilot.continuous = true;
+                    showcaseIntro = 4.0f;
+                    view = View::Aquarium;
+                }
             }
             break;
         case 'g':
@@ -1182,6 +1253,7 @@ void keyDown(unsigned char key, int, int) {
             } else if (survey.remaining > 0) {
                 survey.status = "Finish or cancel the capture before starting the guided survey.";
             } else {
+                pilot.continuous = false;
                 pilot.active = true;
                 showingResults = false;
             }
@@ -1266,6 +1338,8 @@ void step(float dt) {
     updateEffects(drive, before, dt);
     updateCamera(dt);
     if (survey.samples.size() != previousCount) {
+        pilot.sampleTaken();
+        if (pilot.active && pilot.continuous) logContinuousSamples();
         savedCell = survey.samples.back().cell;
         savedPulse = 1.2f;
         if (demoTest || showcase) {

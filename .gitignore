@@ -1,3 +1,5 @@
 /build*/
 *.exe
 /AquaMapper_samples.csv
+
+/AquaMapper_continuous_*.csv

@@ -33,7 +33,7 @@ cmake --build build
 | 1–9 | Quick-select the first nine points in row order |
 | Space | Start sampling inside the selected ring |
 | G | Start or pause the guided survey |
-| F | Start the live showcase with an aquarium intro and automatic camera changes |
+| F | Start or resume the continuous showcase |
 | X | Cancel a manual capture or pause the guided survey |
 | M | Cycle pH, relative turbidity percentage, and temperature in °C |
 | C | Cycle overview, boat-follow, overhead, aquarium and component cameras |
@@ -44,11 +44,13 @@ cmake --build build
 | H | Toggle the controls overlay |
 | Esc | Exit |
 
-### Run the complete demonstration
+### Run the continuous showcase
 
-1. Press **F** for the showcase or **G** to skip the intro. The guided pilot visits every unsampled point, stops, lowers the probe, and collects a reading before moving on.
-2. Use **V** to see the fish, **B** to inspect the boat, and **M** to change the map metric. Press **X** or start steering to pause the tour. Press **G** again to resume. Completed points are kept.
-3. After the sixteenth point, the results table opens automatically. It lists the sample count and the three means for each point. Press **E** to export the raw sample log, or **Tab** to return to the tank.
+1. Press **F**. After the aquarium intro, the boat pilots through all 16 points and switches cameras as it goes.
+2. The results stay on screen for six seconds at the end of each pass. The next pass begins automatically and adds more readings to the same cell averages.
+3. Each completed capture is appended to a timestamped `AquaMapper_continuous_*.csv` file in the working folder. **X** pauses the survey, **F** resumes it, and **E** exports the full current log separately.
+
+Press **G** for a single pass over the unsampled points. Use **V** for the aquarium view, **B** for the boat close-up, or **M** to change the phone grid metric.
 
 ### Pilot manually
 
@@ -76,7 +78,7 @@ Update both repositories to the 16-point version and run both on one computer. T
    On Linux, set `AQUAMAPPER_POND_FRAME=/tmp/aquamapper-pond.frame` for Spring Boot, then run `./build/aquamapper --dashboard /tmp/aquamapper-pond.frame`.
 
 3. Sign in as the operator at `http://localhost:8080`. Pick **D2** or another point and click **Pilot to selected point**. You can also hold the website's direction buttons. Arrival stops the boat automatically.
-4. Once the boat arrives, click **Capture sample**. Watch the probes in the 3D app. Use the web dashboard's **Maps** and **Sample Log** to review or export the same measurements.
+4. Once the boat arrives, click **Capture sample**. Or click **Start continuous survey** in Boat Monitor to repeat the 16-point route and save each result to the selected session. Watch the probes in the 3D app. Use the web dashboard's **Maps** and **Sample Log** to review or export the same measurements.
 
 The desktop app stops animating actuators if the feed disappears. The web motion lease stops the simulated boat when the operator tab stops renewing it. The pond frame is available only in simulation mode. Its parent directory must exist and be writable by the server.
 
