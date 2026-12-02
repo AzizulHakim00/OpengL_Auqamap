@@ -23,10 +23,17 @@ cmake --build build
 ./build/aquamapper
 ```
 
+## Play the simulator
+
+Use the tabs above the pond to switch between **Pond**, **Cockpit**, **Map**, **Underwater**, and **Boat**. Every camera follows the same live simulation, so you can switch views without resetting the boat. The cockpit shows active steering and throttle, and you can hold its on-screen direction buttons with the mouse.
+
+For a short manual challenge, select **Mission** and click **Start mission**. Pilot to **D2 → C2 → C3 → B3**, release the controls in each sampling ring, then press **Space** or click **Take sample**. Each saved reading advances the checkpoint. Open **Results** to review the samples.
+
 ## Controls
 
 | Key | Action |
 | --- | --- |
+| P | Open or hide the practice mission panel |
 | W / S or ↑ / ↓ | Move forward or reverse while held |
 | A / D or ← / → | Turn left or right while held |
 | Click a phone tile | Select any of the 16 points locally |
@@ -77,7 +84,7 @@ Update both repositories to the 16-point version and run both on one computer. T
 
    On Linux, set `AQUAMAPPER_POND_FRAME=/tmp/aquamapper-pond.frame` for Spring Boot, then run `./build/aquamapper --dashboard /tmp/aquamapper-pond.frame`.
 
-3. Sign in as the operator at `http://localhost:8080`. Pick **D2** or another point and click **Pilot to selected point**. You can also hold the website's direction buttons. Arrival stops the boat automatically.
+3. Sign in as the operator at `http://localhost:8080`. Pick **D2** or another point and click **Pilot to selected point**. You can also hold the website's direction buttons or use the arrow keys on Boat Monitor while signed in as the operator. Release the key to stop. The OpenGL window shows the change in position and heading. Arrival stops the boat automatically.
 4. Once the boat arrives, click **Capture sample**. Or click **Start continuous survey** in Boat Monitor to repeat the 16-point route and save each result to the selected session. Watch the probes in the 3D app. Use the web dashboard's **Maps** and **Sample Log** to review or export the same measurements.
 
 The desktop app stops animating actuators if the feed disappears. The web motion lease stops the simulated boat when the operator tab stops renewing it. The pond frame is available only in simulation mode. Its parent directory must exist and be writable by the server.

@@ -263,6 +263,45 @@ bool pondFrameTest() {
     return frame.read(good) && frame.target == launchCell && frame.readings[1] == -999 && frame.samples == 2 && !frame.read(bad);
 }
 
+struct PracticeMission {
+    static constexpr std::array<int, 4> route{13, 9, 10, 6}; // D2, C2, C3, B3
+    std::size_t completed = 0;
+    bool active = false;
+
+    void start(Survey& survey) {
+        completed = 0;
+        active = true;
+        survey.selected = route.front();
+        survey.status = "Practice mission: drive to D2 and collect a sample.";
+    }
+
+    void captureSaved(Survey& survey) {
+        if (!active || survey.samples.back().cell != route[completed]) return;
+        ++completed;
+        if (completed == route.size()) {
+            active = false;
+            survey.status = "Mission complete. Four stations sampled.";
+        } else {
+            survey.selected = route[completed];
+            survey.status = "Checkpoint saved. Pilot to " + label(survey.selected) + ".";
+        }
+    }
+};
+
+bool missionTest() {
+    Survey test;
+    PracticeMission mission;
+    mission.start(test);
+    for (int cell : mission.route) {
+        if (!mission.active || test.selected != cell) return false;
+        test.boat = point(cell);
+        test.begin(false);
+        test.tick(2);
+        mission.captureSaved(test);
+    }
+    return !mission.active && mission.completed == 4 && test.coverage() == 4;
+}
+
 bool selfTest() {
     Survey test;
     test.selected = 0;
@@ -293,12 +332,15 @@ bool selfTest() {
     test.csv(csv);
     if (csv.str().find("1,D2,7.50,36.60,28.40,SIMULATION") == std::string::npos) return false;
     test.move(1, 0, 100);
-    return test.boat.z == -boatLimit && guidedTest() && pondFrameTest() && continuousTest();
+    return test.boat.z == -boatLimit && guidedTest() && pondFrameTest() && continuousTest() && missionTest();
 }
 
 #ifndef AQUAMAPPER_HEADLESS
 Survey survey;
 GuidedSurvey pilot;
+PracticeMission practice;
+bool missionOpen = false;
+int heldPad = -1;
 enum class View { Overview, Chase, Map, Aquarium, Components, Count };
 View view = View::Overview;
 struct Camera { float x, y, z, targetX, targetY, targetZ; };
@@ -1069,6 +1111,59 @@ void results(float uiWidth, float uiHeight) {
     drawText(x + 355, y + 404, exportStatus, GLUT_BITMAP_HELVETICA_12);
 }
 
+struct HitBox {
+    float x, y, w, h;
+    bool contains(float px, float py) const {
+        return px >= x && px < x + w && py >= y && py < y + h;
+    }
+};
+
+void uiButton(HitBox box, const std::string& title, bool active = false) {
+    if (active) color(0.16f, 0.60f, 0.56f);
+    else color(0.086f, 0.158f, 0.188f);
+    roundedRect(box.x, box.y, box.w, box.h, 5);
+    color(0.90f, 0.97f, 0.98f);
+    drawText(box.x + 8, box.y + box.h * 0.67f, title, GLUT_BITMAP_HELVETICA_12);
+}
+
+constexpr const char* navTitles[] = {"Pond", "Cockpit", "Map", "Underwater", "Boat", "Mission", "Results"};
+constexpr std::size_t navCount = sizeof(navTitles) / sizeof(navTitles[0]);
+HitBox navBox(std::size_t i) { return {24 + i * 90.0f, 80, 83, 27}; }
+HitBox missionButton() { return {40, 206, 104, 24}; }
+
+HitBox padBox(std::size_t i, float h) {
+    constexpr int positions[4][2] = {{1, 0}, {0, 1}, {1, 1}, {2, 1}};
+    return {24 + positions[i][0] * 44.0f, h - 165 + positions[i][1] * 30.0f, 40, 26};
+}
+
+HitBox sampleButton(float h) { return {169, h - 136, 102, 27}; }
+
+void cockpitControls(float h) {
+    const bool linked = !pondPath.empty();
+    const float inputs[] = {motorInput.throttle, -motorInput.steering,
+                            -motorInput.throttle, motorInput.steering};
+    constexpr const char* labels[] = {"Up", "Left", "Down", "Right"};
+    for (std::size_t i = 0; i < 4; ++i) uiButton(padBox(i, h), labels[i], inputs[i] > 0.02f);
+    if (!linked) {
+        const bool ready = !pilot.active && survey.remaining <= 0 && survey.distance() <= captureRadius;
+        uiButton(sampleButton(h), "Take sample", ready);
+    }
+}
+
+void missionPanel() {
+    color(0.043f, 0.105f, 0.138f);
+    roundedRect(24, 118, 266, 120, 9);
+    color(0.47f, 0.91f, 0.85f);
+    drawText(40, 145, "Pilot practice", GLUT_BITMAP_HELVETICA_18);
+    color(0.84f, 0.93f, 0.94f);
+    drawText(40, 168, std::to_string(practice.completed) + "/4 stations  |  D2 C2 C3 B3", GLUT_BITMAP_HELVETICA_12);
+    const char* action = practice.active ? (survey.remaining > 0 ? "Sampling in progress" :
+        survey.distance() <= captureRadius ? "Release controls, then sample" : "Follow the highlighted sampling ring") :
+        practice.completed == practice.route.size() ? "Mission complete. Readings saved in Results." : "Drive and sample at each station.";
+    drawText(40, 189, action, GLUT_BITMAP_HELVETICA_12);
+    uiButton(missionButton(), practice.active ? "End mission" : "Start mission", !practice.active);
+}
+
 void hud() {
     glDisable(GL_LIGHTING);
     glDisable(GL_DEPTH_TEST);
@@ -1096,16 +1191,26 @@ void hud() {
     if (controls) {
         color(0.76f, 0.86f, 0.88f);
         drawText(24, uiHeight - 34, !pondPath.empty()
-            ? "Select a point, pilot, and capture from AquaMapping's Boat Monitor."
+            ? "Drive with the arrow keys in the AquaMapping website."
             : "WASD / arrows  Pilot     Click map  Target     Space  Sample     G  Guided survey     X  Cancel");
         drawText(24, uiHeight - 13, !pondPath.empty() ? "C  Camera     V  Aquarium     B  Components     H  Help     Esc  Quit"
-            : "F  Continuous showcase     V  Aquarium     B  Components     C  Camera     M  Map     Tab  Results     E  Export");
+            : "F  Showcase     P  Mission     V  Aquarium     C  Camera     Tab  Results     E  Export");
     }
     if (survey.remaining > 0) {
         color(0.42f, 0.92f, 0.87f);
         rect(0, uiHeight - 88, uiWidth * (1 - survey.remaining / captureSeconds), 3);
     }
     if (showingResults || pilot.review > 0) results(uiWidth, uiHeight);
+    else {
+        if (missionOpen) missionPanel();
+        if (controls && (view == View::Chase || missionOpen)) cockpitControls(uiHeight);
+    }
+    const std::size_t tabs = pondPath.empty() ? navCount : navCount - 2;
+    for (std::size_t i = 0; i < tabs; ++i) {
+        const bool active = i < 5 ? !showingResults && !missionOpen && i == static_cast<std::size_t>(view)
+                                  : i == 5 ? missionOpen : showingResults;
+        uiButton(navBox(i), navTitles[i], active);
+    }
 }
 
 void backdrop() {
@@ -1171,18 +1276,87 @@ void resize(int w, int h) {
     height = std::max(1, h);
 }
 
-float throttle() { return (keys['w'] || up) - (keys['s'] || down); }
-float steering() { return (keys['d'] || right) - (keys['a'] || left); }
+float throttle() { return (keys['w'] || up || heldPad == 0) - (keys['s'] || down || heldPad == 2); }
+float steering() { return (keys['d'] || right || heldPad == 3) - (keys['a'] || left || heldPad == 1); }
 
 void selectTarget(int cell) {
-    if (!pondPath.empty() || pilot.active || showcaseIntro > 0 || showingResults || survey.remaining > 0) return;
+    if (!pondPath.empty() || pilot.active || showcaseIntro > 0 || showingResults || survey.remaining > 0 || practice.active) return;
     survey.selected = cell;
     survey.status = "Target " + label(cell) + " selected.";
 }
 
+void setView(View next) {
+    view = next;
+    showcase = false;
+    heldPad = -1;
+}
+
+void beginManualCapture() {
+    if (!pilot.active && showcaseIntro <= 0 && !showingResults) {
+        survey.begin(throttle() != 0 || steering() != 0);
+    }
+}
+
+void toggleMissionView() {
+    missionOpen = !missionOpen;
+    showingResults = false;
+    if (missionOpen) setView(View::Chase);
+}
+
+void togglePractice() {
+    if (practice.active) {
+        practice.active = false;
+        survey.cancel();
+        survey.status = "Practice mission ended.";
+    } else if (survey.remaining <= 0) {
+        if (pilot.active) pilot.stop(survey);
+        showcaseIntro = 0;
+        practice.start(survey);
+        setView(View::Chase);
+    }
+}
+
 void mouse(int button, int state, int x, int y) {
-    if (button != GLUT_LEFT_BUTTON || state != GLUT_DOWN) return;
+    if (button != GLUT_LEFT_BUTTON) return;
+    if (state == GLUT_UP) {
+        heldPad = -1;
+        return;
+    }
     const float scale = uiScale();
+    const float mx = x / scale, my = y / scale, h = height / scale;
+    const std::size_t tabs = pondPath.empty() ? navCount : navCount - 2;
+    for (std::size_t i = 0; i < tabs; ++i) {
+        if (!navBox(i).contains(mx, my)) continue;
+        if (i < 5) {
+            showingResults = missionOpen = false;
+            setView(static_cast<View>(i));
+        } else if (i == 5) toggleMissionView();
+        else {
+            missionOpen = false;
+            showingResults = !showingResults;
+            heldPad = -1;
+        }
+        return;
+    }
+    if (!pondPath.empty() || showingResults || pilot.review > 0) return;
+    if (missionOpen && missionButton().contains(mx, my)) {
+        togglePractice();
+        return;
+    }
+    if (controls && (view == View::Chase || missionOpen)) {
+        if (sampleButton(h).contains(mx, my)) {
+            beginManualCapture();
+            return;
+        }
+        for (std::size_t i = 0; i < 4; ++i) {
+            if (!padBox(i, h).contains(mx, my)) continue;
+            if (pilot.active) pilot.stop(survey);
+            showcase = false;
+            showcaseIntro = 0;
+            heldPad = static_cast<int>(i);
+            return;
+        }
+    }
     const float localX = (x - width) / scale + 229;
     const float localY = y / scale - phoneGridTop;
     if (localX < 0 || localX >= gridTile * gridSide || localY < 0 || localY >= gridRow * gridSide) return;
@@ -1211,10 +1385,9 @@ void logContinuousSamples() {
 void keyDown(unsigned char key, int, int) {
     if (key >= 'A' && key <= 'Z') key += 'a' - 'A';
     if (key == 27) std::exit(EXIT_SUCCESS);
-    if (key == 'c' || key == 'v' || key == 'b') showcase = false;
-    if (key == 'c') view = static_cast<View>((static_cast<int>(view) + 1) % static_cast<int>(View::Count));
-    if (key == 'v') view = View::Aquarium;
-    if (key == 'b') view = View::Components;
+    if (key == 'c') setView(static_cast<View>((static_cast<int>(view) + 1) % static_cast<int>(View::Count)));
+    if (key == 'v') setView(View::Aquarium);
+    if (key == 'b') setView(View::Components);
     if (key == 'h') controls = !controls;
     if (!pondPath.empty()) return;
     if ((key == 'w' || key == 'a' || key == 's' || key == 'd') && pilot.active) {
@@ -1224,14 +1397,11 @@ void keyDown(unsigned char key, int, int) {
     keys[key] = true;
     if (key >= '1' && key <= '9') selectTarget(key - '1');
     switch (key) {
-        case 9: showingResults = !showingResults; break;
-        case ' ':
-            if (!pilot.active && !showingResults) {
-                survey.begin(throttle() != 0 || steering() != 0);
-            }
-            break;
+        case 9: showingResults = !showingResults; heldPad = -1; break;
+        case 'p': toggleMissionView(); break;
+        case ' ': beginManualCapture(); break;
         case 'f':
-            if (!pilot.active && survey.remaining <= 0 && showcaseIntro <= 0) {
+            if (!practice.active && !pilot.active && survey.remaining <= 0 && showcaseIntro <= 0) {
                 showingResults = false;
                 showcase = true;
                 if (pilot.continuous) pilot.active = true;
@@ -1243,6 +1413,8 @@ void keyDown(unsigned char key, int, int) {
             }
             break;
         case 'g':
+            if (practice.active) break;
+            missionOpen = false;
             showcaseIntro = 0;
             showcase = false;
             if (pilot.active) {
@@ -1303,6 +1475,7 @@ void arrowDown(int key, int, int) {
     if (pilot.active && (key == GLUT_KEY_LEFT || key == GLUT_KEY_RIGHT ||
                          key == GLUT_KEY_UP || key == GLUT_KEY_DOWN)) {
         pilot.stop(survey);
+        showcase = false;
     }
     setArrow(key, true);
 }
@@ -1342,6 +1515,7 @@ void step(float dt) {
         if (pilot.active && pilot.continuous) logContinuousSamples();
         savedCell = survey.samples.back().cell;
         savedPulse = 1.2f;
+        practice.captureSaved(survey);
         if (demoTest || showcase) {
             constexpr View shots[] = {View::Overview, View::Components, View::Chase, View::Map, View::Aquarium};
             view = shots[survey.samples.size() % 5];
@@ -1368,6 +1542,7 @@ void entry(int state) {
     if (state == GLUT_LEFT) {
         std::fill(std::begin(keys), std::end(keys), false);
         left = right = up = down = false;
+        heldPad = -1;
     }
 }
 #endif
