@@ -1,8 +1,8 @@
 # AquaMapper 3D
 
-A standalone C++17 and FreeGLUT simulation of the [AquaMapper robotic boat](https://github.com/AzizulHakim00/AquaMapping). Drive a twin-hull sampling boat around a training tank, lower its probe at nine sampling points, and build a water-quality map. The project uses standard OpenGL lighting, geometric transforms, an animated water mesh, and two camera views. The main program lives in a single `main.cpp` for a graphics-lab build.
+A standalone C++17 and FreeGLUT simulation of the [AquaMapper robotic boat](https://github.com/AzizulHakim00/AquaMapping). Pilot a twin-hull boat around a training tank, lower its probe at nine sampling points, and build a water-quality map. The app runs offline with simulated pH, relative turbidity, and temperature. A capture takes 1.4 seconds and requires the boat to stop inside the selected ring.
 
-The app runs offline with simulated sensor readings. It uses the same three measurement types and the same 1.4-second sampling interval as AquaMapping's web simulator. In this 3D version, the boat must also stop within the selected marker's ring.
+The scene is built from OpenGL geometry in one `main.cpp`. The wave mesh changes shape and highlights over time. The hull rocks and banks, the propellers spin, and wake lines spread and fade with motion. During capture, the probe descends, ripples spread, a progress bar fills, and the marker pulses when the reading is recorded. The camera eases between the tank overview, boat-follow view, and overhead view.
 
 ## Build and run
 
@@ -31,14 +31,24 @@ cmake --build build
 | A / D or ← / → | Turn left or right while held |
 | 1–9 | Select A1–C3 in row order |
 | Space | Start sampling inside the selected ring |
-| X | Cancel the active capture |
+| G | Start or pause the guided survey |
+| X | Cancel a manual capture or pause the guided survey |
 | M | Cycle pH, relative turbidity percentage, and temperature in °C |
-| C | Toggle overhead and chase cameras |
+| C | Cycle overview, boat-follow, and overhead cameras |
+| Tab | Open or close the survey results table |
 | E | Export samples to `AquaMapper_samples.csv` |
 | H | Toggle the controls overlay |
 | Esc | Exit |
 
-C2 is selected at launch. Hold **W** for about half a second, release it inside the yellow ring, then press **Space**. Wait for the probe to rise and the C2 tile to update. Visit another point and sample it to compare readings. Repeated captures contribute to the point's average. Gray tiles are unsampled. Colored tiles run from cyan (lower) to orange (higher) on a fixed scale for each metric.
+### Run the complete demonstration
+
+1. Press **G**. The guided pilot visits every unsampled point, stops, lowers the probe, and collects a reading before moving on.
+2. Use **C** during the run to change cameras and **M** to show a different metric. Press **X** or start steering to pause the tour. Press **G** again to resume. Completed points are kept.
+3. After the ninth point, the results table opens automatically. It lists the sample count and the three means for each point. Press **E** to export the raw sample log, or **Tab** to return to the tank.
+
+### Pilot manually
+
+**C2** is selected at launch. Hold **W** for about half a second, release it inside the ring, then press **Space**. Use **1–9** to select another point. The ring turns green when the boat is within sampling range. Repeated captures contribute to the point's average. Gray map tiles are unsampled. Cyan through orange shows lower through higher values on a fixed scale for each metric.
 
 Samples live in memory until exit. **E** writes the full current sample log to the working directory and replaces any previous export of the same name. Each row is labeled `SIMULATION`. Turbidity is a relative percentage.
 
@@ -47,9 +57,10 @@ Samples live in memory until exit. **E** writes the full current sample log to t
 ```bash
 ctest --test-dir build --output-on-failure
 ./build/aquamapper --smoke-test
+./build/aquamapper --demo-test
 ```
 
-The survey test covers movement limits, proximity and stop requirements, capture timing, cancellation, averaging, and CSV output. The graphical smoke test opens a window, renders 20 frames, and checks for OpenGL errors. On Linux it can run under `xvfb-run -a` if a display is unavailable.
+The survey test covers movement limits, proximity and stop requirements, capture timing, cancellation, averaging, CSV output, and a guided run with a pause and resume. The graphical smoke test opens a window, renders 20 frames, and checks for OpenGL errors. The graphical demo test runs an accelerated guided tour, cycles the cameras, and checks that all nine samples and the results screen are reached. Both graphical tests can run under `xvfb-run -a` on Linux.
 
 To run the survey test with only a C++ compiler:
 
