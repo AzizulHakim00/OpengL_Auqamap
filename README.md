@@ -1,8 +1,8 @@
 # AquaMapper 3D
 
-A standalone C++17 and FreeGLUT simulation of the [AquaMapper robotic boat](https://github.com/AzizulHakim00/AquaMapping). Pilot a twin-hull boat around a training tank, lower its probe at nine sampling points, and build a water-quality map. The app runs offline with simulated pH, relative turbidity, and temperature. A capture takes 1.4 seconds and requires the boat to stop inside the selected ring.
+A C++17 and FreeGLUT lab demonstration of the [AquaMapper robotic boat](https://github.com/AzizulHakim00/AquaMapping). The clear-water pond is built as an aquarium with a service dock, a planted bed, glass viewing panels, animated sunlight patterns, and two schools of swimming fish. Use the aquarium camera to see the fish through the front glass.
 
-The scene is built from OpenGL geometry in one `main.cpp`. The wave mesh changes shape and highlights over time. The hull rocks and banks, the propellers spin, and wake lines spread and fade with motion. During capture, the probe descends, ripples spread, a progress bar fills, and the marker pulses when the reading is recorded. The camera eases between the tank overview, boat-follow view, and overhead view.
+The boat has two independently animated paddle wheels, motor housings and axles, a servo rudder, a GPS antenna, battery, controller and SD compartments, and a sampling rack. The three probes are color-coded for pH, optical turbidity, and temperature. During capture they lower into the water, the progress strip fills, and the sampled marker flashes. The component view shows the probe readings, motor commands, rudder angle, local GPS coordinates, and capture count. It models the survey and actuator behavior in software using simulated measurements.
 
 ## Build and run
 
@@ -34,7 +34,9 @@ cmake --build build
 | G | Start or pause the guided survey |
 | X | Cancel a manual capture or pause the guided survey |
 | M | Cycle pH, relative turbidity percentage, and temperature in °C |
-| C | Cycle overview, boat-follow, and overhead cameras |
+| C | Cycle overview, boat-follow, overhead, aquarium and component cameras |
+| V | Jump to the aquarium camera |
+| B | Jump to the boat component camera |
 | Tab | Open or close the survey results table |
 | E | Export samples to `AquaMapper_samples.csv` |
 | H | Toggle the controls overlay |
@@ -43,7 +45,7 @@ cmake --build build
 ### Run the complete demonstration
 
 1. Press **G**. The guided pilot visits every unsampled point, stops, lowers the probe, and collects a reading before moving on.
-2. Use **C** during the run to change cameras and **M** to show a different metric. Press **X** or start steering to pause the tour. Press **G** again to resume. Completed points are kept.
+2. Use **V** to see the fish, **B** to inspect the boat, and **M** to change the map metric. Press **X** or start steering to pause the tour. Press **G** again to resume. Completed points are kept.
 3. After the ninth point, the results table opens automatically. It lists the sample count and the three means for each point. Press **E** to export the raw sample log, or **Tab** to return to the tank.
 
 ### Pilot manually
@@ -51,6 +53,30 @@ cmake --build build
 **C2** is selected at launch. Hold **W** for about half a second, release it inside the ring, then press **Space**. Use **1–9** to select another point. The ring turns green when the boat is within sampling range. Repeated captures contribute to the point's average. Gray map tiles are unsampled. Cyan through orange shows lower through higher values on a fixed scale for each metric.
 
 Samples live in memory until exit. **E** writes the full current sample log to the working directory and replaces any previous export of the same name. Each row is labeled `SIMULATION`. Turbidity is a relative percentage.
+
+## Pilot from the AquaMapping website
+
+Use both repositories on one computer. The authenticated AquaMapping website runs the simulator and publishes a small read-only frame to a path on that computer. The desktop app renders that frame. A browser can operate the boat through the existing dashboard login and LAN settings, while the 3D window stays on the host PC.
+
+1. In PowerShell, open the updated [AquaMapping repository](https://github.com/AzizulHakim00/AquaMapping) and start its Spring Boot app with the pond feed enabled.
+
+   ```powershell
+   $env:AQUAMAPPER_POND_FRAME = Join-Path $env:TEMP 'aquamapper-pond.frame'
+   .\mvnw.cmd spring-boot:run
+   ```
+
+2. In a second terminal, start the compiled desktop app using the same path. This example uses PowerShell. Add the UCRT64 toolchain's `bin` folder to PATH if Windows needs to find FreeGLUT's DLL.
+
+   ```powershell
+   .\AquaMapper3D.exe --dashboard (Join-Path $env:TEMP 'aquamapper-pond.frame')
+   ```
+
+   On Linux, set `AQUAMAPPER_POND_FRAME=/tmp/aquamapper-pond.frame` for Spring Boot, then run `./build/aquamapper --dashboard /tmp/aquamapper-pond.frame`.
+
+3. Sign in as the operator at `http://localhost:8080`. Pick **C2** or another point and click **Pilot to selected point**. You can also hold the website's direction buttons. Arrival stops the boat automatically.
+4. Once the boat arrives, click **Capture sample**. Watch the probes in the 3D app. Use the web dashboard's **Maps** and **Sample Log** to review or export the same measurements.
+
+The desktop app stops animating actuators if the feed disappears. The web motion lease stops the simulated boat when the operator tab stops renewing it. The pond frame is available only in simulation mode. Its parent directory must exist and be writable by the server.
 
 ## Verification
 
